@@ -28,7 +28,9 @@ export class Prompter {
   }
 
   private constructor() {
-    this.rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY ?? false });
+    // A saída é obrigatória no modo terminal: o readline desliga o eco do sistema (modo "cru")
+    // e é ele quem redesenha o que a pessoa digita. Sem `output`, a digitação fica invisível.
+    this.rl = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY ?? false });
     // Esconde a digitação enquanto "muted": cada caractere vira *, e a quebra de linha passa.
     const rlAny = this.rl as unknown as { _writeToOutput: (s: string) => void; output: NodeJS.WriteStream };
     const original = rlAny._writeToOutput?.bind(this.rl);
@@ -48,9 +50,24 @@ export class Prompter {
     });
   }
 
+  /**
+   * Mostra a pergunta. No terminal, a última linha dela vira o "prompt" do readline: assim, ao
+   * apagar ou mover o cursor, ele redesenha a linha com a pergunta, e não com o "> " padrão.
+   */
+  private showQuestion(question: string): void {
+    if (!process.stdin.isTTY) {
+      process.stdout.write(question);
+      return;
+    }
+    const cut = question.lastIndexOf("\n") + 1;
+    process.stdout.write(question.slice(0, cut));
+    this.rl.setPrompt(question.slice(cut));
+    this.rl.prompt(true);
+  }
+
   /** Retorna a linha digitada, ou null se a entrada terminou. */
   async ask(question: string): Promise<string | null> {
-    process.stdout.write(question);
+    this.showQuestion(question);
     const echo = (line: string | null) => {
       // Sem terminal, a entrada não aparece na tela: ecoa para o registro ficar legível.
       if (line !== null && !process.stdin.isTTY) process.stdout.write(line + "\n");
@@ -64,9 +81,10 @@ export class Prompter {
 
   /** Pergunta sem mostrar o que é digitado. Sem terminal (testes, automação), lê normalmente sem ecoar. */
   async askSecret(question: string): Promise<string | null> {
+    // A pergunta aparece antes de esconder a digitação.
+    this.showQuestion(question);
     this.muted = true;
     try {
-      process.stdout.write(question);
       const next = this.buffer.shift();
       if (next !== undefined) {
         process.stdout.write("\n");
